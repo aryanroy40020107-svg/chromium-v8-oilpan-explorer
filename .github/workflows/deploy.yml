@@ -1,0 +1,61 @@
+name: Build and Deploy Chromium V8 & Oilpan Explorer
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout script repository
+        uses: actions/checkout@v4
+
+      - name: Sparse-checkout V8 & Oilpan Milestones (v8-5.9 -> v8-9.1 -> v8-latest)
+        run: |
+          mkdir -p /tmp/repos
+          git clone --filter=blob:none --sparse https://github.com/v8/v8.git /tmp/v8-src
+          git -C /tmp/v8-src sparse-checkout set \
+            include \
+            src/interpreter \
+            src/baseline \
+            src/maglev \
+            src/compiler \
+            src/wasm \
+            src/trap-handler \
+            src/heap \
+            src/sandbox \
+            src/codegen/x64 \
+            src/codegen/arm64 \
+            src/codegen/riscv \
+            src/base/platform
+
+          T59=$(git -C /tmp/v8-src tag -l '5.9.*' | sort -V | tail -n 1)
+          T91=$(git -C /tmp/v8-src tag -l '9.1.*' | sort -V | tail -n 1)
+          TLATEST=$(git -C /tmp/v8-src rev-parse HEAD)
+
+          for PAIR in "$T59:v8-5.9" "$T91:v8-9.1" "$TLATEST:v8-latest"; do
+            REF="${PAIR%%:*}"
+            DST="${PAIR##*:}"
+            if [ -n "$REF" ]; then
+              git -C /tmp/v8-src archive "$REF" | (mkdir -p "/tmp/repos/$DST" && tar -x -C "/tmp/repos/$DST")
+            fi
+          done
+
+      - name: Generate Multi-Version Clickable HTML
+        run: |
+          python3 build_html.py /tmp/repos /tmp/site
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: /tmp/site
+
+      - name: Deploy to GitHub Pages
+        uses: actions/deploy-pages@v4
